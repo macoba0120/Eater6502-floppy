@@ -643,11 +643,12 @@ void cmd_run(char* args) {
             }
             track = directory[i + 11];
             sector = directory[i + 12];
+            sector++;
             size = directory[i + 13];
             file_found = 1;
             break;
         }
-    }
+     }
 
     if (!file_found) {
         print("File not found.\n");
