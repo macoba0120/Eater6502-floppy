@@ -18,6 +18,9 @@ void get_line(char* buffer, int max_len);
 uint8_t directory[512];
 uint8_t file_buffer[512];
 char input_buffer[64];
+char formatted_name[11];
+uint8_t empty_sector[512];
+uint8_t dir_sector[512];
 
 #define MAX_ROWS 24
 #define MAX_COLS 40
@@ -25,6 +28,9 @@ char input_buffer[64];
 char screen_buffer[MAX_ROWS][MAX_COLS];
 int cursor_x = 0;
 int cursor_y = 0;
+
+int current_dir_track = 0;
+int current_dir_sector = 2; // Start with the root directory
 
 // ==========================================
 // 3. Hardware Addresses
@@ -621,6 +627,9 @@ void cmd_help(char* args) {
     print("HELP - Show this help message\n");
     print("RUN <filename> - Run a program\n");
     print("DEL <filename> - Delete a file\n");
+    print("MKDIR <name> - Create a directory\n");
+    print("CD <name> - Change directory\n");
+    print("CDP - Move to parent directory\n");
 }
 
 // Put this at the top of your file, near your other typedefs
@@ -694,6 +703,89 @@ void cmd_del(char* filename) {
     }
 }
 
+void cmd_mkdir(char* name) {
+    int i, j;
+    uint8_t track, sector;
+    
+    format_filename(formatted_name, name);
+    if (compare_name(directory, name)) {
+        print("Directory already exists.\n");
+        return;
+    }
+    
+    find_free_space(&track, &sector);
+    sector++; // Match your data offset convention
+    
+    // Initialize the empty directory sector
+    for (i = 0; i < 512; i++) empty_sector[i] = 0;
+    
+    // Metadata: Parent pointer
+    empty_sector[504] = current_dir_track;
+    empty_sector[505] = current_dir_sector;
+    
+    // Metadata: Own name
+    for (i = 0; i < 6; i++) empty_sector[506 + i] = formatted_name[i];
+    
+    // Write the sector
+    write_sector(track, sector, empty_sector);
+    
+    // Add entry to current directory
+    read_sector(current_dir_track, current_dir_sector, directory);
+    for (i = 0; i < 504; i += 14) {
+        if (directory[i] == 0) {
+            for (j = 0; j < 11; j++) directory[i + j] = formatted_name[j];
+            directory[i + 11] = track;
+            directory[i + 12] = sector;
+            directory[i + 13] = 1; // Size = 1 sector
+            break;
+        }
+    }
+    write_sector(current_dir_track, current_dir_sector, directory);
+    print("Directory created.\n");
+}
+
+void cmd_cd(char* name) {
+    int i;
+    uint8_t track, sector;
+    char formatted_name[11];
+    
+    format_filename(formatted_name, name);
+    
+    read_sector(current_dir_track, current_dir_sector, directory);
+    for (i = 0; i < 504; i += 14) {
+        if (directory[i] == 0) break;
+        if (directory[i] == 0xE5) continue;
+        
+        // Check if the name matches AND it's a directory (extension "DIR")
+        if (compare_name(&directory[i], name) && 
+            directory[i + 8] == 'D' && directory[i + 9] == 'I' && directory[i + 10] == 'R') {
+            
+            current_dir_track = directory[i + 11];
+            current_dir_sector = directory[i + 12];
+            print("Directory changed.\n");
+            return;
+        }
+    }
+    print("Directory not found.\n");
+}
+
+void cmd_cd_parent(void) {
+    uint8_t parent_track, parent_sector;
+    
+    read_sector(current_dir_track, current_dir_sector, dir_sector);
+    parent_track = dir_sector[504];
+    parent_sector = dir_sector[505];
+    
+    if (parent_track == current_dir_track && parent_sector == current_dir_sector) {
+        print("Already at root.\n");
+        return;
+    }
+    
+    current_dir_track = parent_track;
+    current_dir_sector = parent_sector;
+    print("Moved to parent.\n");
+}
+
 void main(void) {
     int i;
     int cmd_end;
@@ -735,6 +827,12 @@ void main(void) {
             cmd_run(args);
         } else if (cmd_name[0] == 'D' && cmd_name[1] == 'E' && cmd_name[2] == 'L' && cmd_name[3] == 0) {
             cmd_del(args);
+        } else if (cmd_name[0] == 'M' && cmd_name[1] == 'K' && cmd_name[2] == 'D' && cmd_name[3] == 'I' && cmd_name[4] == 'R' && cmd_name[5] == 0) {
+            cmd_mkdir(args);
+        } else if (cmd_name[0] == 'C' && cmd_name[1] == 'D' && cmd_name[2] == 0) {
+            cmd_cd(args);
+        } else if (cmd_name[0] == 'C' && cmd_name[1] == 'D' && cmd_name[2] == 'P' && cmd_name[3] == 0) {
+            cmd_cd_parent();
         } else {
             print("Unknown command.\n");
         }

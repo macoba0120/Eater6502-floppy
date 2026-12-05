@@ -242,17 +242,9 @@ try:
 
     # Find the first non-zero byte (the actual start of code)
     start_index = 0
-    while start_index < len(os_data) and os_data[start_index] == 0:
+    while start_index < len(os_data) and os_data[start_index] != 0xA9:
         start_index += 1
     os_data = os_data[start_index:]
-
-    if len(os_data) >= 3 and os_data[0] == 0x4C and os_data[1] == 0xFF and os_data[2] == 0xFF:
-        print("Stripping 3-byte JMP $FFFF header...")
-        os_data = os_data[3:]
-        start_index = 0
-        while start_index < len(os_data) and os_data[start_index] == 0:
-            start_index += 1
-        os_data = os_data[start_index:]
 
     # Load from the first non-zero byte at $8000
     for i, byte in enumerate(os_data):
